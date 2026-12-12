@@ -97,3 +97,7 @@ uv run pytest
 - The fonts come from Google Fonts. Without internet the pages fall back to system fonts and still work.
 - Photos and selfies stay on the laptop, in `data/photos/`. They are not in this repository and never leave the
   local network.
+
+## Licence
+
+MIT. See `LICENSE`.
