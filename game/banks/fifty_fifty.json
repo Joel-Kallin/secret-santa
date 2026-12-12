@@ -1,0 +1,18 @@
+[
+  {"id": "height", "wins": "The taller one wins", "opposite": "The shorter one wins"},
+  {"id": "company_time", "wins": "The one who has worked here the longest wins", "opposite": "The one who has worked here the shortest wins"},
+  {"id": "hair", "wins": "The one with the longest hair wins", "opposite": "The one with the shortest hair wins"},
+  {"id": "age", "wins": "The older one wins", "opposite": "The younger one wins"},
+  {"id": "birthday", "wins": "The one with the earliest birthday in the year wins", "opposite": "The one with the latest birthday in the year wins"},
+  {"id": "shoe_size", "wins": "The one with the biggest shoe size wins", "opposite": "The one with the smallest shoe size wins"},
+  {"id": "phone_battery", "wins": "The one with the most phone battery left wins", "opposite": "The one with the least phone battery left wins"},
+  {"id": "siblings", "wins": "The one with the most siblings wins", "opposite": "The one with the fewest siblings wins"},
+  {"id": "name_length", "wins": "The one with the longest full name wins", "opposite": "The one with the shortest full name wins"},
+  {"id": "commute", "wins": "The one with the longest way to the office wins", "opposite": "The one with the shortest way to the office wins"},
+  {"id": "woke_up", "wins": "The one who woke up earliest today wins", "opposite": "The one who woke up latest today wins"},
+  {"id": "hand", "wins": "The one with the biggest hand wins", "opposite": "The one with the smallest hand wins"},
+  {"id": "unread_email", "wins": "The one with the most unread emails wins", "opposite": "The one with the fewest unread emails wins"},
+  {"id": "countries", "wins": "The one who has visited the most countries wins", "opposite": "The one who has visited the fewest countries wins"},
+  {"id": "photos", "wins": "The one with the most photos on their phone wins", "opposite": "The one with the fewest photos on their phone wins"},
+  {"id": "birthplace", "wins": "The one born furthest from here wins", "opposite": "The one born closest to here wins"}
+]

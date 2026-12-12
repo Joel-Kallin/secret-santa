@@ -1,0 +1,66 @@
+# Working on this repository
+
+A phone-and-big-screen party game. `README.md` has the game rules as players and the host see them; read it first.
+
+## Layout
+
+| Path | Job |
+|---|---|
+| `server.py` | HTTP server (standard library `ThreadingHTTPServer`): pages, photos, the event stream, the moves |
+| `game/rules.py` | The core rules: join, start, unwrap, start a steal, resolve it, last call, end |
+| `game/duel.py` | What every duel shares: the category, the start, the winner on a draw |
+| `game/rounds.py` | The best-of-three duels, including the guesstimate count-up |
+| `game/questions.py` | Draws a question from a bank, without repeats until the bank is used up |
+| `game/tasks.py` | Loads the banks and draws stage tasks |
+| `game/host_actions.py` | The host's fixes: rename, move a gift, give back a steal, declare a winner |
+| `game/public_view.py` | What the big screen and the phones may see. The one place secrecy is enforced |
+| `game/live.py` | The one live game: state, lock, clock, listeners, and the record of every change |
+| `game/store.py`, `game/identity.py`, `game/qr.py` | Saving to disk, phone tokens and rejoin codes, a QR encoder |
+| `game/banks/*.json` | The questions and tasks. Never sent to players |
+| `static/screen.html` | Big screen |
+| `static/host.html` | Admin page |
+| `static/play.html` | Phone page |
+| `static/challenger.js`, `.css` | The six takeover animations and all sound, synthesized in the browser |
+
+## How it fits together
+
+- **Pure rules.** Every move in `game/` takes a state and returns a new state (a deep copy), or raises `RuleError`
+  with a sentence the host can read. No I/O, no clock and no global randomness in the rules: time and `random.Random`
+  are passed in. The state is plain JSON.
+- **One live game.** `LiveGame` applies a move under one lock, writes the new state as the next file in
+  `data/states/`, and sends every listener its view. Rewinding is a new change, so nothing is ever lost.
+- **Server-sent events.** `/events` sends the full view on every change and a ping every 5 seconds with the version
+  number. Pages reconnect after 12 seconds of silence and fetch again when they are behind. A page never needs
+  history: the latest view is everything.
+- **Phones decide nothing.** A phone can only join, unwrap and start a steal. Duels are run and judged by the host.
+  Keep it that way: lag, a reload or a locked phone must never decide a duel.
+- **Secrecy.** The banks never leave the server except to the host. A duel's category and task stay hidden until
+  the host starts it. A round's answer stays hidden until the host has judged it. Any new field that reaches
+  players goes through `game/public_view.py`.
+- **The clock.** The only thing that moves on its own is resolving a finished steal, after its result has been on
+  the screens for a few seconds (and after a guesstimate count-up has finished).
+
+## Commands
+
+```sh
+python3 server.py        # run a game; prints the phone, big screen and admin addresses
+./fresh-start.sh         # back up data/ and start an empty game
+uv run pytest            # the tests
+uvx ruff check --select F game tests server.py
+```
+
+To try a change without touching a running game, start a second server with its own port and folder:
+`SANTA_PORT=8097 SANTA_HOST_KEY=trial SANTA_DATA=/tmp/santa-trial python3 server.py`.
+
+## Conventions
+
+- Python 3.11+, standard library only. No packages at runtime; `pytest` is the only dev dependency.
+- The pages are single HTML files with inline CSS and JavaScript, no build step and no framework.
+- Name every condition. A compound boolean or a branch gets a named variable or a small predicate, so the code reads
+  as the rule: `takeover_has_ended(steal, now)`, `stealer_is_strictly_closer`, `isAPlainNumber`.
+- A public function tells the story in named steps; intermediate values get names that say what they are.
+- Few comments. A comment says why, or flags a trap; never what the next line does.
+- Messages to people are plain sentences: "Another steal is running. One at a time."
+- Tests are named as rules (`test_equally_close_guesses_give_the_round_to_the_defender`) and test behaviour
+  through the public moves. `tests/test_server.py` plays whole games over real HTTP with a clock the test controls.
+- Never commit `data/` or `backup-*-data/`: they hold the players' selfies and gift photos.

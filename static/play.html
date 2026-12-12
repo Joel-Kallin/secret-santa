@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Secret Santa</title>
+<style>
+:root{--bg:#0b0a1a;--panel:#141230;--line:#2a2650;--ink:#f4f1ff;--muted:#a29dc8;--red:#ff2d55;--gold:#ffd23f;--blue:#2f7bff;--green:#2fd27a}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--bg);color:var(--ink);font:500 17px/1.45 system-ui,-apple-system,sans-serif}
+main{max-width:520px;margin:0 auto;padding:16px 16px calc(28px + env(safe-area-inset-bottom))}
+h1{font-size:26px;line-height:1.15;font-weight:900}
+h2{font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:8px}
+p{color:var(--muted)}
+p b,li b{color:var(--ink)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:14px}
+.card.hot{border-color:var(--gold)}
+.card.alarm{border-color:var(--red)}
+.me{display:flex;align-items:center;gap:12px}
+.face{width:52px;height:52px;border-radius:50%;object-fit:cover;background:#1d1a40;border:2px solid var(--line);flex:none}
+.face.small{width:34px;height:34px}
+.tag{display:inline-block;font-size:13px;font-weight:700;border:1px solid var(--line);border-radius:99px;padding:2px 10px;color:var(--muted);margin:4px 6px 0 0}
+.tag.on{color:var(--gold);border-color:var(--gold)}
+.btn{display:block;width:100%;margin-top:12px;border:0;border-radius:12px;padding:15px 16px;background:var(--gold);color:#1a1300;font:800 18px system-ui,sans-serif;text-align:center;cursor:pointer}
+.btn.red{background:var(--red);color:#fff}
+.btn.ghost{background:#1d1a40;color:var(--ink);border:1px solid var(--line)}
+.btn.picked{outline:3px solid var(--green)}
+.btn:disabled{opacity:.45}
+input[type=text]{width:100%;margin-top:8px;background:#0d0b22;border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:14px;font:600 18px system-ui,sans-serif}
+input[type=file]{display:none}
+ul{list-style:none}
+li{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+li:first-child{border-top:0}
+li .grow{flex:1;min-width:0}
+li .mini{width:auto;margin:0;padding:8px 14px;font-size:15px}
+.thumb{width:52px;height:52px;border-radius:8px;object-fit:cover;background:#1d1a40;flex:none}
+.error{margin-top:12px;color:#ffb3c0;font-weight:700}
+.btn.right{background:var(--green);color:#03170b;opacity:1}
+.answer{font-size:30px;line-height:1.1;font-weight:900;color:var(--gold);margin:12px 0 6px}
+.past{margin-top:14px;border-top:1px solid var(--line);padding-top:10px;font-size:15px}
+.past div{margin-top:6px}
+.past b.is{color:var(--gold)}
+.big{font-size:22px;font-weight:900;color:var(--ink)}
+.huge{font-size:34px;line-height:1.1;font-weight:900;color:var(--ink);margin:6px 0 8px}
+.step{padding:22px 18px}
+.q{font-size:24px;font-weight:900;color:var(--ink);margin:6px 0 2px}
+.preview{display:block;width:120px;height:120px;border-radius:50%;object-fit:cover;margin:14px auto 0;border:3px solid var(--gold)}
+</style>
+</head>
+<body>
+<main id="app"><p>Loading…</p></main>
+<script>
+(() => {
+const app = document.getElementById('app');
+const TOKEN_KEY = 'secret-santa-token';
+
+/* The key to your player. If storage is blocked, it lives for this page only. */
+let memoryToken = null;
+const keyring = {
+  get(){ try { return localStorage.getItem(TOKEN_KEY) || memoryToken; } catch (e) { return memoryToken; } },
+  set(t){ memoryToken = t; try { localStorage.setItem(TOKEN_KEY, t); } catch (e) {} },
+  clear(){ memoryToken = null; try { localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
+};
+
+let view = null;          // latest state from the server
+let clockOffset = 0;      // server clock minus this phone's clock, in seconds
+let stream = null;
+let notice = '';          // last refusal from the server
+let busy = false;
+let stealTarget = null;   // gift number waiting for the second, confirming tap
+let joinSelfie = null;    // data URL
+
+const CATEGORIES = [
+  ['Maths', 'Quick sums. First right answer takes the round.'],
+  ['Trivia', 'Questions. First right answer takes the round.'],
+  ['Guesstimate', 'Guess a number. Closest takes the round.'],
+  ['50/50', 'A personal trait decides each round.'],
+  ['Stage', 'Both perform a task. The room votes by raising hands.']
+];
+const ROUND_DUELS = {
+  maths: ['Maths duel', 'Say the answer out loud. First right answer takes the round.'],
+  trivia: ['Trivia duel', 'Say the answer out loud. First right answer takes the round.'],
+  guesstimate: ['Guesstimate', 'Say your guess out loud. Closest takes the round.'],
+  fifty_fifty: ['50/50', 'Compare yourselves. The host says who takes the round.']
+};
+const fmt = n => Number(n).toLocaleString('en');
+let lastHeard = 0;        // when the server last sent anything; it pings every 5 seconds
+let checking = false;
+
+/* A phone that was locked, or a server that restarted, leaves a stream that looks open but is dead.
+   Silence is the only reliable sign, so a silent stream is replaced. */
+const SILENCE_MEANS_DEAD_MS = 12000;
+const heard = () => { const wasSilent = streamIsSilent(); lastHeard = Date.now(); if (wasSilent) render(); };
+const streamIsSilent = () => Date.now() - lastHeard > SILENCE_MEANS_DEAD_MS;
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const serverNow = () => Date.now() / 1000 + clockOffset;
+
+/* a move that gets no answer is given up on, so the phone never sits on "Uploading…" for ever */
+const MOVE_TIMEOUT_MS = 25000;
+
+async function post(path, body){
+  const givingUp = new AbortController();
+  const timer = setTimeout(() => givingUp.abort(), MOVE_TIMEOUT_MS);
+  let response;
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-Token': keyring.get() || ''},
+      body: JSON.stringify(body || {}),
+      signal: givingUp.signal
+    });
+  } catch (e) {
+    const timedOut = e.name === 'AbortError';
+    throw new Error(timedOut ? 'That took too long. Try again.' : 'No connection to the game. Try again.');
+  } finally {
+    clearTimeout(timer);
+  }
+  const answer = await response.json().catch(() => ({}));
+  if (response.status === 401) { letGo(); throw new Error('This phone is no longer in the game.'); }
+  if (!response.ok) throw new Error(answer.error || 'Something went wrong. Try again.');
+  return answer;
+}
+
+/* Runs a move; the new state arrives over the stream, so only refusals need handling here. */
+async function move(path, body){
+  if (busy) return;
+  busy = true; notice = ''; render();
+  try { await post(path, body); }
+  catch (e) { notice = e.message; }
+  busy = false; render();
+}
+
+/* Photos are shrunk on the phone so an upload takes a second, not a minute. */
+function shrink(file, longestSide){
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, longestSide / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.naturalWidth * scale);
+      canvas.height = Math.round(img.naturalHeight * scale);
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That photo could not be read. Try again.')); };
+    img.src = url;
+  });
+}
+
+/* ---------------- connection ---------------- */
+function connect(){
+  if (stream) stream.close();
+  stream = new EventSource('/events?token=' + encodeURIComponent(keyring.get()));
+  lastHeard = Date.now();   // a new stream gets the same patience as a quiet one
+  stream.addEventListener('ping', e => { heard(); catchUpIfBehind(JSON.parse(e.data).version); });
+  stream.addEventListener('state', e => {
+    heard();
+    view = JSON.parse(e.data);
+    clockOffset = view.now - Date.now() / 1000;
+    const targetIsGone = stealTarget !== null && !view.gifts.some(g => g.number === stealTarget);
+    if (targetIsGone || view.steal) stealTarget = null;
+    render();
+  });
+  stream.addEventListener('gone', letGo);
+  stream.onerror = () => {
+    /* EventSource retries by itself. Only a rejected key ends it, so ask whether the key still works. */
+    if (stream.readyState === EventSource.CLOSED) checkKey();
+  };
+}
+/* A ping carries the number of the game's latest change. A page showing an older one missed a message;
+   it waits a moment for the message to arrive, then fetches the game again. */
+function catchUpIfBehind(latestVersion){
+  const isBehind = () => !view || view.version !== latestVersion;
+  if (!isBehind()) return;
+  setTimeout(() => {
+    if (isBehind()) { tellTheHost(`was behind: showed ${view && view.version}, latest ${latestVersion}`); checkKey(); }
+  }, 1500);
+}
+
+async function checkKey(){
+  if (checking) return;
+  checking = true;
+  try {
+    const r = await fetch('/api/me?token=' + encodeURIComponent(keyring.get() || ''));
+    checking = false;
+    if (r.status === 401) return letGo();
+    connect();
+  } catch (e) { checking = false; setTimeout(checkKey, 2000); }  // server unreachable: keep the key, try again
+}
+function letGo(){
+  if (stream) stream.close();
+  stream = null; view = null; keyring.clear(); render();
+}
+document.addEventListener('visibilitychange', () => {
+  const cameBackWithoutALiveStream = !document.hidden && keyring.get() && (!stream || stream.readyState === EventSource.CLOSED || streamIsSilent());
+  if (cameBackWithoutALiveStream) checkKey();
+});
+setInterval(() => {
+  const streamWentQuiet = keyring.get() && stream && streamIsSilent();
+  if (streamWentQuiet) { render(); checkKey(); }
+}, 3000);
+
+async function boot(){
+  const rejoinCode = new URLSearchParams(location.search).get('rejoin');
+  if (rejoinCode) {
+    history.replaceState(null, '', location.pathname);
+    try { keyring.set((await post('/api/rejoin', {code: rejoinCode})).token); }
+    catch (e) { notice = e.message; }
+  }
+  if (keyring.get()) checkKey(); else render();
+}
+
+/* ---------------- screens ---------------- */
+/* a page that fails to draw says so, to the player and to the host's server log */
+function tellTheHost(what){
+  try { navigator.sendBeacon('/api/client-error', new Blob([JSON.stringify({what})], {type: 'application/json'})); } catch (e) {}
+}
+window.addEventListener('error', e => tellTheHost(`${e.message} at ${e.filename}:${e.lineno}`));
+window.addEventListener('unhandledrejection', e => tellTheHost('unhandled: ' + (e.reason && e.reason.message)));
+
+function render(){
+  try { draw(); }
+  catch (e) {
+    tellTheHost(`render failed: ${e.message} | ${(e.stack || '').split('\n').slice(0, 3).join(' ')}`);
+    app.innerHTML = '<div class="card alarm"><h2>Something went wrong on this page</h2><button class="btn" onclick="location.reload()">Reload</button></div>';
+  }
+}
+
+function draw(){
+  if (!keyring.get()) return renderJoin();
+  if (!view) { app.innerHTML = '<p>Connecting…</p>'; return; }
+  const me = view.players.find(p => p.id === view.you.id);
+  if (!me) return letGo();
+  const reconnecting = streamIsSilent() ? '<p class="error">Reconnecting…</p>' : '';
+  app.innerHTML = header(me) + reconnecting + body(me) + (notice ? `<p class="error">${esc(notice)}</p>` : '');
+}
+
+function renderJoin(){
+  const typed = document.getElementById('name')?.value ?? '';
+  app.innerHTML = `
+    <h1>Secret Santa</h1>
+    <div class="card">
+      <h2>Join the game</h2>
+      <input id="name" type="text" maxlength="24" placeholder="Your name" autocomplete="off" value="${esc(typed)}">
+      ${joinSelfie ? `<img class="preview" src="${joinSelfie}" alt="Your selfie">` : ''}
+      <label class="btn ghost">${joinSelfie ? 'Retake selfie' : 'Take a selfie'}
+        <input id="selfie" type="file" accept="image/*" capture="user"></label>
+      <button class="btn" data-do="join" ${busy || !joinSelfie ? 'disabled' : ''}>${busy ? 'Joining…' : 'Join'}</button>
+      ${notice ? `<p class="error">${esc(notice)}</p>` : ''}
+    </div>`;
+}
+
+const face = (p, cls = '') => p && p.selfie
+  ? `<img class="face ${cls}" src="/photos/${esc(p.selfie)}" alt="">`
+  : `<span class="face ${cls}"></span>`;
+const player = id => view.players.find(p => p.id === id);
+const name = id => esc(player(id)?.name ?? 'someone');
+const gift = n => view.gifts.find(g => g.number === n);
+
+function header(me){
+  const placeInLine = view.line.indexOf(me.id) + 1;
+  const place = me.gift !== null ? `Holding gift ${me.gift}` : placeInLine === 1 ? 'Your turn' : placeInLine > 1 ? `No. ${placeInLine} in line` : 'Waiting for the start';
+  return `<div class="me">${face(me)}<div>
+    <h1>${esc(me.name)}</h1>
+    <span class="tag">Player ${me.number}</span><span class="tag">${place}</span><span class="tag ${me.steal_attempt_left ? 'on' : ''}">${me.steal_attempt_left ? 'Steal ready' : 'Steal used'}</span>
+  </div></div>`;
+}
+
+function body(me){
+  if (view.phase === 'lobby') return lobby();
+  if (view.phase === 'ended') return ended(me);
+  if (view.steal) return stealScreen(me) + afterTheSteal(me);
+  return turnCard(me) + lastStealCard() + stealList(me);
+}
+
+function lobby(){
+  return `<div class="card"><h2>You are in</h2><p class="big">Waiting for the host to start.</p></div>
+    <div class="card"><h2>${view.players.length} in the game</h2><ul>${view.players.map(p =>
+      `<li>${face(p, 'small')}<span class="grow"><b>${esc(p.name)}</b></span><span class="tag">${p.number}</span></li>`).join('')}</ul></div>`;
+}
+
+function ended(me){
+  const mine = me.gift !== null ? gift(me.gift) : null;
+  return `<div class="card hot"><h2>Game over</h2><p class="big">${mine ? `You go home with gift ${mine.number}.` : 'You hold no gift.'}</p>
+    ${mine ? `<img class="thumb" style="width:100%;height:auto;margin-top:12px" src="/photos/${esc(mine.photo)}" alt="">` : ''}</div>`;
+}
+
+/* What a waiting player should be doing, by their place in line: 1 is on stage, 2 picks a gift, 3 gets ready. */
+function turnCard(me){
+  if (view.turn === null) {
+    const text = view.phase === 'last_call' ? 'Last call for steals!' : 'Every gift is unwrapped.';
+    return `<div class="card"><h2>Now</h2><p class="big">${text}</p></div>`;
+  }
+  const placeInLine = view.line.indexOf(me.id) + 1;
+  const isOnStage = placeInLine === 1, isNext = placeInLine === 2, isNextButOne = placeInLine === 3;
+  const nowUnwrapping = `<p style="margin-top:10px">Now unwrapping: <b>${name(view.turn)}</b></p>`;
+  if (isOnStage) return `<div class="card hot step"><h2>Your turn</h2>
+    <p class="huge">Unwrap your gift on stage</p>
+    <p>Then take a photo of it. The turn passes when the photo is in.</p>
+    <label class="btn">${busy ? 'Uploading…' : 'Take the photo'}
+      <input id="giftphoto" type="file" accept="image/*" capture="environment" ${busy ? 'disabled' : ''}></label></div>`;
+  if (isNext) return `<div class="card hot step"><h2>You are next</h2>
+    <p class="huge">Pick a gift under the tree</p>
+    <p>Keep it wrapped. You unwrap it on stage when it is your turn.</p>${nowUnwrapping}</div>`;
+  if (isNextButOne) return `<div class="card step"><h2>Get ready</h2>
+    <p class="huge">You pick a gift in one turn</p>
+    <p>Stay close to the tree.</p>${nowUnwrapping}</div>`;
+  const turnsUntilIPick = placeInLine - 2;
+  const myWait = placeInLine > 3 ? `<p style="margin-top:10px">You pick a gift in ${turnsUntilIPick} turns.</p>` : '';
+  return `<div class="card"><h2>Now unwrapping</h2><p class="big">${name(view.turn)}</p>${myWait}</div>`;
+}
+
+/* turns pause during a steal, but the next players should still know what is coming for them */
+function afterTheSteal(me){
+  const placeInLine = view.line.indexOf(me.id) + 1;
+  const comingUp = placeInLine === 1 ? 'you unwrap your gift on stage.'
+    : placeInLine === 2 ? 'you are next. Pick a gift under the tree.'
+    : placeInLine === 3 ? 'get ready. You pick a gift in one turn.' : '';
+  return comingUp ? `<div class="card"><h2>After the steal</h2><p><b>${esc(me.name)}</b>, ${comingUp}</p></div>` : '';
+}
+
+function lastStealCard(){
+  const last = view.last_steal;
+  if (!last) return '';
+  return `<div class="card"><h2>Last steal</h2><p><b>${name(last.stealer)}</b> ${last.stealer_won
+    ? `took gift ${last.gift} from <b>${name(last.owner)}</b>.` : `failed to take gift ${last.gift} from <b>${name(last.owner)}</b>.`}</p></div>`;
+}
+
+function stealList(me){
+  const others = view.gifts.filter(g => g.holder !== me.id);
+  if (!others.length) return '';
+  const row = g => {
+    const confirming = stealTarget === g.number;
+    const button = !me.steal_attempt_left ? ''
+      : confirming ? `<button class="btn red mini" data-do="steal" data-gift="${g.number}" ${busy ? 'disabled' : ''}>Sure?</button>`
+      : `<button class="btn ghost mini" data-do="aim" data-gift="${g.number}">Steal</button>`;
+    return `<li><img class="thumb" src="/photos/${esc(g.photo)}" alt="">
+      <span class="grow"><b>Gift ${g.number}</b><br><span style="color:var(--muted)">${name(g.holder)}</span></span>${button}</li>`;
+  };
+  return `<div class="card"><h2>${me.steal_attempt_left ? 'Steal a gift (one attempt)' : 'Gifts on the table'}</h2><ul>${others.map(row).join('')}</ul></div>`;
+}
+
+/* ---- a steal is running ---- */
+function stealScreen(me){
+  const s = view.steal, d = s.duel;
+  const iAmStealer = s.stealer === me.id, iAmOwner = s.owner === me.id, iDuel = iAmStealer || iAmOwner;
+  const headline = iAmStealer ? `You are stealing gift ${s.gift} from ${name(s.owner)}`
+    : iAmOwner ? `${name(s.stealer)} wants your gift ${s.gift}!`
+    : `${name(s.stealer)} is stealing gift ${s.gift} from ${name(s.owner)}`;
+  let inner;
+  if (!d) inner = beforeTheDuel(s, iDuel, iAmOwner);
+  else if (duelIsShownAsFinished(d)) inner = `<p class="big">${name(d.winner)} wins the duel.</p>${d.kind === 'stage' ? '' : score(s, d) + earlierRounds(d)}`;
+  else if (d.kind === 'stage') inner = stage(d);
+  else inner = rounds(s, d, iDuel);
+  return `<div class="card alarm"><h2>Steal</h2><p class="big">${headline}</p></div><div class="card hot">${inner}</div>`;
+}
+
+/* Nothing about a duel is decided on a phone. The phone only says where to be and shows what the big screen shows. */
+function beforeTheDuel(s, iDuel, iAmOwner){
+  if (!iDuel) return `<h2>Duel coming</h2><p>Watch the stage.</p>`;
+  const goOnStage = `<p class="big">Go to the stage.</p>`;
+  if (!iAmOwner || s.category_chosen) return `<h2>Duel coming</h2>${goOnStage}<p>The host starts the duel. Nothing to tap.</p>`;
+  const options = CATEGORIES.map(([title, how]) => `<p style="margin-top:10px"><b>${title}</b><br><span class="muted">${how}</span></p>`).join('');
+  return `<h2>Your choice</h2>${goOnStage}<p>You defend your gift. <b>Tell the host</b> which duel you want:</p>${options}`;
+}
+
+/* A guesstimate round is counted up on the big screen. Until that is over the phone keeps the result to itself. */
+const countUpIsRunning = d => Boolean(d && d.round && d.round.count_up) && serverNow() < d.round.count_up.ends_at;
+const duelIsShownAsFinished = d => d.status === 'finished' && !countUpIsRunning(d);
+const guessesOf = (s, r) => `<p>${name(s.stealer)} guessed <b>${fmt(r.guesses[s.stealer])}</b> · ${name(s.owner)} guessed <b>${fmt(r.guesses[s.owner])}</b></p>`;
+let countUpEnd = null;
+function showTheResultWhenTheCountUpIsOver(d){
+  clearTimeout(countUpEnd);
+  if (countUpIsRunning(d)) countUpEnd = setTimeout(render, (d.round.count_up.ends_at - serverNow()) * 1000 + 150);
+}
+
+function answerOf(r){
+  const hasAnAnswer = r.answer !== null && r.answer !== undefined;
+  if (!hasAnAnswer) return '';
+  return r.unit ? `${fmt(r.answer)} ${esc(r.unit)}` : esc(r.answer);
+}
+
+/* the answers of the rounds already played stay on the phone until the duel is over */
+function earlierRounds(d){
+  const theDecidingRound = duelIsShownAsFinished(d) && d.round ? [d.round] : [];
+  const played = [...d.closed_rounds, ...theDecidingRound];
+  if (!played.length) return '';
+  return `<div class="past"><h2>${theDecidingRound.length ? 'The rounds' : 'Earlier rounds'}</h2>${played.map(r =>
+    `<div>Round ${r.number}: ${esc(r.question)} <b class="is">${answerOf(r)}</b> · ${r.winner ? name(r.winner) : 'nobody'}</div>`).join('')}</div>`;
+}
+
+function rounds(s, d, iDuel){
+  const [title, how] = ROUND_DUELS[d.kind === 'quiz' ? d.subject : d.kind];
+  const r = d.round;
+  if (!r) return `<h2>${title} · best of 3</h2><p class="big">Get ready…</p>${score(s, d)}`;
+  const unit = r.unit ? `<p>Answer in <b>${esc(r.unit)}</b>.</p>` : '';
+  const guesses = r.guesses ? guessesOf(s, r) : '';
+  if (countUpIsRunning(d)) {
+    showTheResultWhenTheCountUpIsOver(d);
+    return `<h2>${title} · round ${r.number} of 3</h2><p class="q">${esc(r.question)}</p>${guesses}
+      <p class="big" style="margin-top:12px">Look at the big screen.</p>${earlierRounds(d)}`;
+  }
+  const whoTookIt = r.winner ? `${name(r.winner)} takes round ${r.number}.` : `Nobody takes round ${r.number}.`;
+  const status = !r.is_open ? whoTookIt : iDuel ? how : 'Watch the stage.';
+  const answer = !r.is_open && answerOf(r) ? `<p class="answer">${answerOf(r)}</p>` : '';
+  return `<h2>${title} · round ${r.number} of 3</h2><p class="q">${esc(r.question)}</p>${unit}${guesses}${answer}
+    <p style="margin-top:12px">${status}</p>${score(s, d)}${earlierRounds(d)}`;
+}
+
+const score = (s, d) => `<p>${name(s.stealer)} <b>${d.score[s.stealer] || 0}</b> – <b>${d.score[s.owner] || 0}</b> ${name(s.owner)}</p>`;
+function stage(d){
+  return `<h2>Stage duel</h2><p class="q">${esc(d.task.title)}</p><p>${esc(d.task.text)}</p>
+    <p style="margin-top:12px">Both perform. Then the room votes by raising hands.</p>`;
+}
+
+/* ---------------- taps ---------------- */
+app.addEventListener('click', e => {
+  const target = e.target.closest('[data-do]');
+  if (!target || target.disabled) return;
+  const what = target.dataset.do;
+  if (what === 'join') return join();
+  if (what === 'aim') { stealTarget = Number(target.dataset.gift); notice = ''; return render(); }
+  if (what === 'steal') return move('/api/steal', {gift: Number(target.dataset.gift)});
+});
+
+app.addEventListener('change', async e => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  try {
+    if (e.target.id === 'selfie') { joinSelfie = await shrink(file, 640); notice = ''; render(); }
+    if (e.target.id === 'giftphoto') { await move('/api/unwrap', {photo: await shrink(file, 1280)}); }
+  } catch (err) { notice = err.message; render(); }
+});
+
+async function join(){
+  const typed = document.getElementById('name').value;
+  busy = true; notice = ''; render();
+  try {
+    keyring.set((await post('/api/join', {name: typed, selfie: joinSelfie})).token);
+    joinSelfie = null;
+    connect();
+  } catch (e) { notice = e.message; }
+  busy = false; render();
+}
+
+boot();
+})();
+</script>
+</body>
+</html>

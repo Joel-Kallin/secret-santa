@@ -1,0 +1,12 @@
+{
+  "tasks": [
+    {"id": "dance_off", "title": "Dance-off", "text": "Any dance you like."},
+    {"id": "song", "title": "Song", "text": "Sing anything you want, for as long as you want."},
+    {"id": "catwalk", "title": "Catwalk", "text": "Walk the room as a fashion model showing off the gift."},
+    {"id": "animal", "title": "Animal", "text": "Act out this animal: {animal}.", "needs_animal": true}
+  ],
+  "animals": [
+    "penguin", "giraffe", "crab", "gorilla", "flamingo", "kangaroo", "sloth", "chicken",
+    "elephant", "snake", "seal", "peacock", "moose", "octopus", "cat in a bad mood", "reindeer"
+  ]
+}

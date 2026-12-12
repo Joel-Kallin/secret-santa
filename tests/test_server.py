@@ -1,0 +1,347 @@
+"""The whole game over real HTTP: fake players, a real server, a clock the test controls."""
+
+from __future__ import annotations
+
+import base64
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+
+import server
+from game import duel
+from game import live as live_game
+from tests.helpers import BANKS, NAMES, TurnsInArrivalOrder, assert_line_is_consistent
+
+HOST_KEY = "test-host-key"
+A_PHOTO = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff not really a photo").decode()
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class Table:
+    """A running server plus the shortcuts a test needs to play at it."""
+
+    def __init__(self, tmp_path) -> None:
+        self.clock = Clock()
+        self.live = live_game.LiveGame(
+            BANKS, tmp_path / "photos", clock=self.clock, rng=TurnsInArrivalOrder(7), result_pause=6.0
+        )
+        self.server = server.make_server(self.live, HOST_KEY, address="127.0.0.1", port=0)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+    def request(self, method, path, body=None, headers=None):
+        data = json.dumps(body).encode() if body is not None else None
+        request = urllib.request.Request(self.base + path, data=data, method=method, headers=headers or {})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read() or b"{}")
+
+    def play(self, token, move, **body):
+        return self.request("POST", f"/api/{move}", body, {"X-Token": token})
+
+    def must(self, token, move, **body):
+        status, answer = self.play(token, move, **body)
+        assert status == 200, answer
+        return answer
+
+    def host(self, action, **body):
+        status, answer = self.request("POST", f"/api/host/{action}", body, {"X-Host-Key": HOST_KEY})
+        assert status == 200, answer
+        return answer
+
+    def join(self, name):
+        status, answer = self.request("POST", "/api/join", {"name": name, "selfie": A_PHOTO})
+        assert status == 200, answer
+        return answer["token"]
+
+    def first_event(self, query=""):
+        """Opens a stream, reads the view it is given at once, and hangs up."""
+        with urllib.request.urlopen(self.base + "/events" + query, timeout=5) as stream:
+            while True:
+                line = stream.readline().decode()
+                if line.startswith("data:"):
+                    return json.loads(line.removeprefix("data:"))
+
+    def pass_time(self, seconds):
+        """Moves the clock and lets the referee make every move that is now due.
+
+        The referee looks once before time passes, as the real one does five times a second,
+        so a pause is counted from the moment the situation arose.
+        """
+        self.live.tick()
+        self.clock.advance(seconds)
+        for _ in range(4):
+            self.live.tick()
+
+    @property
+    def state(self):
+        return self.live.state
+
+    def start_steal(self, token, gift, kind):
+        """The stealer starts it on their phone; the host enters the category the defender says."""
+        self.must(token, "steal", gift=gift)
+        category = duel.MATHS if kind == duel.QUIZ else kind
+        self.host("choose_category", to=category)
+
+    def host_starts_the_duel_after_the_takeover(self):
+        self.pass_time(10)
+        self.host("start_duel")
+
+
+@pytest.fixture
+def table(tmp_path):
+    table = Table(tmp_path)
+    yield table
+    table.close()
+
+
+def seated(table, count):
+    """Joins `count` players and returns {player_id: token} in join order."""
+    tokens = {}
+    for name in NAMES[:count]:
+        token = table.join(name)
+        tokens[table.live.player_for(token)] = token
+    table.tokens = tokens
+    return tokens
+
+
+def test_a_full_game_with_both_kinds_of_duel(table):
+    tokens = seated(table, 6)
+    ada, bo, cy, di, ed, fay = tokens
+    table.host("start")
+
+    # Picks: Ada and Bo unwrap. A photo is saved and served back.
+    table.must(tokens[ada], "unwrap", photo=A_PHOTO)
+    table.must(tokens[bo], "unwrap", photo=A_PHOTO)
+    photo_name = table.state["gifts"]["1"]["photo"]
+    with urllib.request.urlopen(f"{table.base}/photos/{photo_name}") as photo:
+        assert photo.read().startswith(b"\xff\xd8\xff")
+
+    # Out of turn is refused with the rule's own words.
+    status, answer = table.play(tokens[di], "unwrap", photo=A_PHOTO)
+    assert status == 400 and "not your turn" in answer["error"]
+
+    # A no-gift steal on Cy's own turn, settled by a quiz duel that Cy wins 2-0.
+    table.start_steal(tokens[cy], 1, duel.QUIZ)
+    table.host_starts_the_duel_after_the_takeover()
+    table.host("award_round", player=cy)
+    table.host("next_round")
+    table.host("award_round", player=cy)
+    assert table.state["steal"]["duel"]["winner"] == cy
+    table.pass_time(6)  # the result stays up, then the gifts move
+    assert table.state["steal"] is None
+    assert table.state["gifts"]["1"]["holder"] == cy
+    assert table.state["line"][0] == ada  # Ada took Cy's place in line and is up
+    table.must(tokens[ada], "unwrap", photo=A_PHOTO)
+    for player in (di, ed, fay):
+        table.must(tokens[player], "unwrap", photo=A_PHOTO)
+    assert table.state["line"] == []
+
+    # A stage duel: Di goes for gift 2 (Bo's). The room raises hands and the host enters Bo, the defender.
+    table.start_steal(tokens[di], 2, duel.STAGE)
+    table.host_starts_the_duel_after_the_takeover()
+    assert table.state["steal"]["duel"]["status"] == duel.RUNNING
+    assert table.first_event()["steal"]["duel"]["task"]["title"]
+    table.host("declare_winner", player=bo)
+    assert table.state["steal"]["duel"]["winner"] == bo
+    table.pass_time(6)
+    assert table.state["gifts"]["2"]["holder"] == bo
+    assert not table.state["players"][di]["steal_attempt_left"]
+
+    # A won stage duel: Ed takes gift 1 from Cy on a show of hands.
+    table.host("last_call")
+    table.start_steal(tokens[ed], 1, duel.STAGE)
+    table.host_starts_the_duel_after_the_takeover()
+    table.host("declare_winner", player=ed)
+    table.pass_time(6)
+    assert table.state["gifts"]["1"]["holder"] == ed
+    assert table.state["gifts"]["5"]["holder"] == cy  # Ed's old gift went to Cy
+
+    table.host("end")
+    assert table.state["phase"] == "ended"
+    assert_line_is_consistent(table.state)
+    final = {gift["number"]: gift["holder"] for gift in table.state["gifts"].values()}
+    assert final == {1: ed, 2: bo, 3: ada, 4: di, 5: cy, 6: fay}
+
+
+def test_a_stream_gives_the_full_view_at_once_so_a_returning_phone_needs_no_catch_up(table):
+    tokens = seated(table, 3)
+    ada, bo, cy = tokens
+    table.host("start")
+    table.must(tokens[ada], "unwrap", photo=A_PHOTO)
+
+    for _ in range(2):  # dropping and reopening the stream changes nothing
+        view = table.first_event(f"?token={tokens[bo]}")
+        assert view["you"]["id"] == bo
+        assert view["turn"] == bo and view["line"] == [bo, cy] and [gift["number"] for gift in view["gifts"]] == [1]
+    assert "you" not in table.first_event()  # the big screen is nobody
+    assert table.state["players"][bo]["number"] == 2
+
+
+def test_players_cannot_see_the_challenge_before_the_duel_or_reach_the_banks(table):
+    tokens = seated(table, 3)
+    ada, bo, cy = tokens
+    table.host("start")
+    table.must(tokens[ada], "unwrap", photo=A_PHOTO)
+    table.start_steal(tokens[bo], 1, duel.STAGE)
+    task = table.state["steal"]["duel"]["task"]
+
+    for query in ("", f"?token={tokens[cy]}", f"?token={tokens[bo]}"):
+        seen = json.dumps(table.first_event(query))
+        assert task["title"] not in seen and task["text"] not in seen and '"kind"' not in seen
+
+    host_sees = table.first_event(f"?host_key={HOST_KEY}")
+    assert host_sees["state"]["steal"]["duel"]["task"] == task
+
+    assert table.request("GET", "/api/host/banks")[0] == 401
+    assert table.request("GET", "/api/host/banks?host_key=wrong")[0] == 401
+    assert table.request("GET", f"/api/host/banks?host_key={HOST_KEY}")[1]["animals"] == BANKS["animals"]
+    for path in ("/static/../game/banks/tasks.json", "/game/banks/tasks.json", "/static/%2e%2e/server.py"):
+        assert table.request("GET", path)[0] == 404
+
+
+def test_host_routes_need_the_key_and_player_routes_need_a_token(table):
+    seated(table, 2)
+    assert table.request("POST", "/api/host/start", {})[0] == 401
+    assert table.request("POST", "/api/host/start", {}, {"X-Host-Key": "wrong"})[0] == 401
+    assert table.play("made-up-token", "steal", gift=1)[0] == 401
+    assert table.request("GET", "/events?token=made-up-token")[0] == 401
+    assert table.state["phase"] == "lobby"
+
+
+def test_rejoining_by_code_moves_the_player_to_the_new_phone(table):
+    tokens = seated(table, 2)
+    ada, bo = tokens
+    table.host("start")
+    code = table.host("rejoin_code", player=ada)["code"]
+
+    status, answer = table.request("POST", "/api/rejoin", {"code": code})
+    assert status == 200
+    new_token = answer["token"]
+    assert table.request("GET", f"/api/me?token={new_token}")[1] == {"player": ada}
+    assert table.request("GET", f"/api/me?token={tokens[ada]}")[0] == 401  # the old phone is out
+    assert table.request("POST", "/api/rejoin", {"code": code})[0] == 400  # one use
+    table.must(new_token, "unwrap", photo=A_PHOTO)  # same player, same turn
+    assert table.state["gifts"]["1"]["holder"] == ada
+
+
+def test_a_taken_name_points_to_the_host_and_creates_nobody(table):
+    seated(table, 2)
+    status, answer = table.request("POST", "/api/join", {"name": "ada", "selfie": A_PHOTO})
+    assert status == 400 and "rejoin code" in answer["error"]
+    status, answer = table.request("POST", "/api/join", {"name": "Zed"})
+    assert status == 400 and "selfie" in answer["error"]
+    assert len(table.state["players"]) == 2
+    assert len(list((table.live.photos_folder).iterdir())) == 2  # no photo kept for a refused join
+
+
+def test_a_removed_player_is_logged_out_and_the_host_sees_who_is_connected(table):
+    tokens = seated(table, 3)
+    ada, bo, cy = tokens
+    stream = urllib.request.urlopen(f"{table.base}/events?token={tokens[cy]}", timeout=5)
+    try:
+        deadline = time.time() + 2
+        while cy not in table.live.connected_player_ids() and time.time() < deadline:
+            time.sleep(0.01)
+        assert table.first_event(f"?host_key={HOST_KEY}")["connected"] == [cy]
+        table.host("remove_player", player=cy)
+        assert "event: gone" in stream.read().decode()  # the stream is ended by the server
+    finally:
+        stream.close()
+    assert table.play(tokens[cy], "steal", gift=1)[0] == 401
+    assert table.live.connected_player_ids() == set()
+
+
+def test_the_phone_page_is_served(table):
+    with urllib.request.urlopen(table.base + "/") as page:
+        assert page.url.endswith("/play") and b"Secret Santa" in page.read()
+
+
+def test_no_phone_can_decide_a_duel(table):
+    tokens = seated(table, 4)
+    ada, bo, _, _ = tokens
+    table.host("start")
+    for player in tokens:
+        table.must(tokens[player], "unwrap", photo=A_PHOTO)
+    table.start_steal(tokens[bo], 1, duel.GUESSTIMATE)
+    table.host_starts_the_duel_after_the_takeover()
+    for move in ("choose", "ready", "answer", "guess", "vote"):
+        status, answer = table.play(tokens[ada], move, category="maths", choice=0, value=1)
+        assert status == 400 and "Unknown move" in answer["error"]
+
+
+def test_the_host_runs_a_guesstimate_and_a_fifty_fifty_duel_over_http(table):
+    tokens = seated(table, 4)
+    ada, bo, cy, di = tokens
+    table.host("start")
+    for player in tokens:
+        table.must(tokens[player], "unwrap", photo=A_PHOTO)
+
+    # Nothing about the duel is public until the host starts it. Then the question is, and the answer is not.
+    table.must(tokens[bo], "steal", gift=1)
+    assert table.first_event(f"?token={tokens[cy]}")["steal"]["category_chosen"] is False
+    status, answer = table.request("POST", "/api/host/start_duel", {}, {"X-Host-Key": HOST_KEY})
+    assert status == 400 and "category" in answer["error"]
+    table.host("choose_category", to="guesstimate")
+    assert table.first_event()["steal"]["duel"] is None
+    table.host_starts_the_duel_after_the_takeover()
+    right = table.state["steal"]["duel"]["round"]["answer"]
+    asked = table.first_event(f"?token={tokens[ada]}")["steal"]["duel"]["round"]
+    assert asked["question"] and asked["unit"] and asked["answer"] is None
+
+    # Guesstimate: the host says Bo was closest, twice. The answer and the score show at once.
+    table.host("award_round", player=bo)
+    judged = table.first_event()["steal"]["duel"]
+    assert judged["round"]["answer"] == right and judged["score"] == {bo: 1}
+    table.pass_time(60)  # no clock moves the duel on: the next question waits for the host
+    assert table.state["steal"]["duel"]["round"]["number"] == 1
+    # The second round goes by typed guesses. Bo is closest and wins the duel, and the big screen counts up first.
+    table.host("next_round")
+    right = table.state["steal"]["duel"]["round"]["answer"]
+    status, answer = table.request(
+        "POST", "/api/host/award_closest_guess", {"guesses": {bo: "many"}}, {"X-Host-Key": HOST_KEY}
+    )
+    assert status == 400 and "one guess for each" in answer["error"]
+    table.host("award_closest_guess", guesses={bo: right + 1, ada: right + 2})
+    counted = table.first_event()["steal"]["duel"]
+    assert counted["winner"] == bo and counted["round"]["guesses"] == {bo: right + 1, ada: right + 2}
+    count_up_seconds = counted["round"]["count_up"]["ends_at"] - counted["round"]["count_up"]["starts_at"]
+    table.pass_time(count_up_seconds - 0.5)
+    table.pass_time(6)  # the result pause starts only when the count-up is over
+    assert table.state["steal"] is not None and table.state["gifts"]["1"]["holder"] == ada
+    table.pass_time(6)
+    assert table.state["gifts"]["1"]["holder"] == bo and table.state["gifts"]["2"]["holder"] == ada
+
+    # 50/50: a tie, then two for the defender.
+    table.start_steal(tokens[cy], 4, duel.FIFTY_FIFTY)
+    table.host_starts_the_duel_after_the_takeover()
+    statement = table.state["steal"]["duel"]["round"]["question"]
+    assert table.first_event()["steal"]["duel"]["round"]["question"] == statement
+    table.host("award_round")  # a tie
+    table.host("next_round")
+    table.host("award_round", player=di)
+    table.host("next_round")
+    table.host("award_round", player=di)
+    assert table.state["steal"]["duel"]["winner"] == di
+    table.pass_time(6)
+    assert table.state["gifts"]["4"]["holder"] == di and not table.state["players"][cy]["steal_attempt_left"]

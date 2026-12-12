@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Secret Santa — big screen</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Bungee&family=Rubik:wght@500;700;900&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/challenger.css">
+<style>
+:root{--bg:#0b0a1a;--panel:#141230;--line:#2a2650;--ink:#f4f1ff;--muted:#a29dc8;--red:#ff2d55;--gold:#ffd23f;--blue:#2f7bff;--green:#2fd27a}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:Rubik,system-ui,sans-serif}
+body{background:
+  radial-gradient(60vw 40vw at 85% -10%, rgba(255,45,85,.18), transparent 60%),
+  radial-gradient(50vw 40vw at -10% 110%, rgba(47,123,255,.16), transparent 60%),
+  var(--bg)}
+#root{height:100vh;display:flex;flex-direction:column;padding:2.2vh 2vw;gap:2vh}
+.display{font-family:Bungee,Impact,sans-serif;letter-spacing:.01em}
+.mono{font-family:'Space Mono',ui-monospace,monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+header{display:flex;align-items:center;justify-content:space-between;gap:2vw;flex:none}
+header h1{font-size:4.4vh;line-height:1}
+header h1 span{color:var(--red)}
+.status{font-size:2.6vh;font-weight:900;text-align:right;margin-left:auto}
+/* the join code stays up all game: a closed tab comes back as the same player by scanning it */
+.back-in{display:flex;align-items:center;gap:1.2vh;flex:none}
+.back-in img{height:11vh;width:11vh;border-radius:.8vh;display:block}
+.back-in .mono{font-size:1.5vh;line-height:1.5;text-align:right}
+.status b{color:var(--gold)}
+.face{border-radius:50%;object-fit:cover;background:#1d1a40;border:.3vh solid var(--line);flex:none;aspect-ratio:1}
+span.face{display:inline-flex;align-items:center;justify-content:center;font-weight:900;color:var(--muted)}
+
+/* lobby */
+.lobby{flex:1;display:grid;grid-template-columns:38vw 1fr;gap:3vw;min-height:0}
+.join{background:var(--panel);border:1px solid var(--line);border-radius:2vh;padding:3vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2vh;text-align:center}
+.join img{width:min(52vh,30vw);border-radius:1.4vh}
+.join .big{font-size:5vh}
+.join .url{font:700 2.4vh 'Space Mono',ui-monospace,monospace;color:var(--gold);overflow-wrap:anywhere}
+.crowd{display:grid;grid-template-columns:repeat(auto-fill,minmax(15vh,1fr));gap:2vh;align-content:start;overflow:hidden}
+.crowd .p{text-align:center;animation:pop .35s cubic-bezier(.2,.9,.3,1.3)}
+.crowd .face{width:13vh}
+.crowd .p div{font-weight:900;font-size:2.4vh;margin-top:.6vh;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crowd .p .mono{font-size:1.6vh}
+@keyframes pop{from{transform:scale(.4);opacity:0}}
+
+/* play */
+.play{flex:1;display:grid;grid-template-columns:24vw 1fr;gap:2vw;min-height:0}
+.line{background:var(--panel);border:1px solid var(--line);border-radius:2vh;padding:2vh;overflow:hidden;display:flex;flex-direction:column;gap:1.2vh}
+.line h2,.wall h2{font-size:1.7vh}
+.step{display:flex;align-items:center;gap:1.4vh;background:#1d1a40;border:.3vh solid var(--line);border-radius:1.6vh;padding:1.3vh 1.4vh}
+.step.on-stage{border-color:var(--gold);padding:1.8vh 1.4vh}
+.step-n{font-size:3.4vh;width:4.4vh;height:4.4vh;border-radius:50%;background:var(--line);display:flex;align-items:center;justify-content:center;flex:none}
+.step.on-stage .step-n{background:var(--gold);color:#1a1300}
+.step .who{min-width:0}
+.step .what{font-size:1.5vh;line-height:1.3}
+.step.on-stage .what{color:var(--gold)}
+.step .n{font-size:3vh;font-weight:900;line-height:1.1;overflow-wrap:anywhere}
+.step.on-stage .n{font-size:3.8vh}
+.step .n.nobody{color:var(--muted);font-weight:500;font-size:2.2vh}
+.step.on-stage .face{border-color:var(--gold)}
+.queue{display:flex;flex-direction:column;gap:.9vh;overflow:hidden}
+.queue .q{display:flex;align-items:center;gap:1.2vh;font-size:2.2vh;font-weight:700}
+.queue .face{width:5.2vh}
+.num{font:700 1.8vh 'Space Mono',ui-monospace,monospace;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:.1vh 1vh;margin-left:auto}
+.num.do{color:var(--gold);border-color:var(--gold)}
+.wall{min-height:0;display:flex;flex-direction:column;gap:1.2vh}
+.gifts{flex:1;display:grid;gap:1.6vh;grid-template-columns:repeat(var(--cols),1fr);grid-auto-rows:1fr;min-height:0}
+.gift{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:1.6vh;overflow:hidden;min-height:0;animation:pop .4s cubic-bezier(.2,.9,.3,1.3)}
+.gift>img{width:100%;height:100%;object-fit:cover;display:block}
+.gift .tagn{position:absolute;top:1vh;left:1vh;background:rgba(0,0,0,.72);border-radius:1vh;padding:.3vh 1.2vh;font-size:2.4vh}
+.gift .holder{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:1vh;padding:3vh 1.2vh 1vh;background:linear-gradient(transparent,rgba(0,0,0,.88));font-weight:900;font-size:2.4vh}
+.gift .holder .face{width:5.4vh;border-color:#fff}
+.gift .holder span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.empty{flex:1;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:3vh;border:.3vh dashed var(--line);border-radius:2vh}
+.ticker{flex:none;font-size:2.4vh;font-weight:700;color:var(--muted)}
+.ticker b{color:var(--ink)}
+.lastcall{color:var(--red);animation:blinky .9s steps(2) infinite}
+@keyframes blinky{50%{opacity:.35}}
+
+/* duel */
+.duel{flex:1;display:flex;flex-direction:column;gap:2vh;min-height:0}
+.versus{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:2vw;flex:none}
+.side{display:flex;align-items:center;gap:2vh;background:var(--panel);border:.3vh solid var(--line);border-radius:2vh;padding:2vh;position:relative;min-width:0}
+.side.owner{flex-direction:row-reverse;text-align:right}
+.side.stealer{border-color:var(--red)} .side.owner{border-color:var(--blue)}
+.side.won{box-shadow:0 0 0 .5vh var(--gold),0 0 6vh rgba(255,210,63,.45);border-color:var(--gold)}
+.side.out{opacity:.4}
+.side .face{width:16vh;border-color:#fff}
+.side .who{min-width:0;flex:1}
+.side .role{font-size:1.6vh}
+.side .nm{font-family:Anton,Impact,sans-serif;text-transform:uppercase;font-size:6vh;line-height:1;overflow-wrap:anywhere}
+.side .mark{font-size:2.6vh;font-weight:900;margin-top:.6vh;color:var(--gold);min-height:3.2vh}
+.prize{text-align:center}
+.prize img{width:20vh;height:20vh;object-fit:cover;border-radius:1.6vh;border:.4vh solid var(--gold);display:block;margin:0 auto .6vh}
+.prize .display{font-size:2.6vh}
+.board{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:2vh;padding:3vh 3vw;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:2vh;min-height:0}
+.board .kind{font-size:2vh}
+.board .headline{font-size:7vh;line-height:1.05}
+.board .text{font-size:3.6vh;font-weight:700;color:var(--muted);max-width:70vw}
+.board .text b{color:var(--ink)}
+.gold{color:var(--gold)}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:1.6vh;width:min(80vw,140vh)}
+.choice{background:#1d1a40;border:.3vh solid var(--line);border-radius:1.4vh;padding:1.8vh;font-size:3.4vh;font-weight:900}
+.choice.right{background:var(--green);border-color:var(--green);color:#03170b}
+.question{font-size:5.4vh;font-weight:900;line-height:1.1}
+.pips{display:inline-flex;gap:.8vh;vertical-align:middle}
+.pip{width:2.4vh;height:2.4vh;border-radius:50%;border:.3vh solid var(--gold)}
+.pip.on{background:var(--gold)}
+.votes{font-family:Anton,Impact,sans-serif;font-size:12vh;line-height:1}
+.votes.is{color:var(--gold)}
+.past{flex:none;width:100%;border-top:1px solid var(--line);padding-top:1.4vh;display:flex;flex-direction:column;gap:.6vh;font-size:2.2vh;font-weight:700;color:var(--muted);text-align:left}
+.past b{color:var(--ink)} .past b.is{color:var(--gold)}
+
+/* guesstimate count-up: the counter climbs a track from zero and passes the two guesses on its way to the answer */
+.countup{width:100%;display:flex;flex-direction:column;align-items:center;gap:1vh}
+.countup .number{font-family:Anton,Impact,sans-serif;font-size:10vh;line-height:1;font-variant-numeric:tabular-nums}
+.countup .number small{font-size:4vh;color:var(--muted);margin-left:1vh}
+.countup.stopped .number{color:var(--gold);animation:pop .35s cubic-bezier(.2,.9,.3,1.3)}
+.track{position:relative;width:76%;height:3vh;margin:9.4vh 0;background:#1d1a40;border:.3vh solid var(--line);border-radius:99px}
+.track .fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:99px;background:linear-gradient(90deg,#7a5cff,var(--gold))}
+.track .zero{position:absolute;left:0;top:calc(100% + 1vh);font-size:1.6vh}
+.flag{position:absolute;left:0;transform:translateX(-50%);display:flex;align-items:center;gap:1vh;white-space:nowrap;background:var(--panel);border:.3vh solid var(--line);border-radius:1.4vh;padding:.7vh 1.4vh .7vh .7vh;font-weight:900;font-size:2.6vh;transition:box-shadow .3s,opacity .5s,transform .3s}
+.flag .face{width:5vh}
+.flag .guess{font-family:Anton,Impact,sans-serif;font-size:3.2vh;line-height:1;font-variant-numeric:tabular-nums}
+.flag .mono{font-size:1.4vh}
+.flag::after{content:'';position:absolute;left:50%;width:.4vh;height:1.9vh;background:currentColor;transform:translateX(-50%)}
+.flag.stealer{bottom:calc(100% + 1.9vh);border-color:var(--red);color:var(--red)} .flag.stealer::after{top:100%}
+.flag.owner{top:calc(100% + 1.9vh);border-color:var(--blue);color:var(--blue)} .flag.owner::after{bottom:100%}
+.flag>*{color:var(--ink)}
+.flag.passed{box-shadow:0 0 3vh currentColor}
+.flag.closest{border-color:var(--gold);color:var(--gold);box-shadow:0 0 0 .4vh var(--gold),0 0 5vh rgba(255,210,63,.55);transform:translateX(-50%) scale(1.12);z-index:2}
+.flag.beaten{opacity:.4}
+.countup .outcome{min-height:5vh}
+.board:has(.countup){gap:1vh;padding-top:2vh;padding-bottom:2vh}
+
+/* final */
+.final{flex:1;display:grid;gap:1.6vh;grid-template-columns:repeat(var(--cols),1fr);grid-auto-rows:1fr;min-height:0}
+
+/* start overlay: one click unlocks sound */
+#unlock{position:fixed;inset:0;z-index:500;background:rgba(5,4,14,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3vh;cursor:pointer;text-align:center}
+#unlock .display{font-size:8vh}
+#unlock p{font-size:3vh;color:var(--muted)}
+#unlock.gone{display:none}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="unlock"><div class="display">Start the show</div><p>Click anywhere to turn the sound on. Press F for fullscreen.</p></div>
+<div id="stage"></div>
+<script src="/static/challenger.js"></script>
+<script>
+(() => {
+const root = document.getElementById('root');
+let view = null, previous = null, clockOffset = 0, playUrl = location.origin + '/play';
+let takeoverPlayedFor = null;   // steal id: each takeover plays once, also across re-renders
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const serverNow = () => Date.now() / 1000 + clockOffset;
+const photo = name => name ? '/photos/' + name : '';
+const player = id => view.players.find(p => p.id === id);
+const nameOf = id => player(id)?.name ?? 'someone';
+const giftN = n => view.gifts.find(g => g.number === n);
+const fmt = n => Number(n).toLocaleString('en');
+const face = (p, style = '') => p && p.selfie
+  ? `<img class="face" style="${style}" src="${photo(esc(p.selfie))}" alt="">`
+  : `<span class="face" style="${style}">${esc((p?.name ?? '?').slice(0, 1).toUpperCase())}</span>`;
+/* a grid that fills the space: as square as the count allows on a wide screen */
+const columnsFor = count => Math.max(1, Math.ceil(Math.sqrt(count * 1.9)));
+
+/* ---------------- screens ---------------- */
+function render(){
+  if (!view) { root.innerHTML = '<div class="empty">Connecting…</div>'; return; }
+  const screen = view.phase === 'lobby' ? lobby()
+    : view.phase === 'ended' ? finale()
+    : view.steal ? duel()
+    : table();
+  root.innerHTML = header() + screen;
+  paintCountUp();
+}
+
+function header(){
+  let status = '';
+  if (view.phase === 'lobby') status = `<b>${view.players.length}</b> in the game`;
+  else if (view.phase === 'ended') status = 'Thank you for playing';
+  else if (view.steal) status = `<b>STEAL</b> · gift ${view.steal.gift}`;
+  else if (view.phase === 'last_call') status = '<span class="lastcall">LAST CALL FOR STEALS</span>';
+  else if (view.turn === null) status = 'Every gift is unwrapped';
+  else status = `Gift <b>${view.gifts.length + 1}</b> coming up`;
+  const lobbyShowsItLarge = view.phase === 'lobby';
+  const backIn = lobbyShowsItLarge ? '' : `<div class="back-in"><div class="mono">Lost the page?<br>Scan to get back in</div>
+    <img src="/qr?text=${encodeURIComponent(playUrl)}" alt="QR code to join or get back in"></div>`;
+  return `<header><h1 class="display">Secret <span>Santa</span></h1><div class="status">${status}</div>${backIn}</header>`;
+}
+
+function lobby(){
+  return `<div class="lobby">
+    <div class="join">
+      <div class="display big">Scan to join</div>
+      <img src="/qr?text=${encodeURIComponent(playUrl)}" alt="QR code to join">
+      <div class="url">${esc(playUrl.replace(/^https?:\/\//, ''))}</div>
+    </div>
+    <div class="crowd">${view.players.map(p =>
+      `<div class="p">${face(p, 'width:13vh')}<div>${esc(p.name)}</div><span class="mono">player ${p.number}</span></div>`).join('')
+      || '<div class="mono" style="font-size:2.4vh">Waiting for the first player…</div>'}</div>
+  </div>`;
+}
+
+function table(){
+  /* the first three in line each have something to do; the phones of those three say the same */
+  const STEPS = ['Unwrap on stage', 'Pick a gift under the tree', 'Get ready'];
+  const steps = STEPS.map((whatToDo, i) => {
+    const p = player(view.line[i]);
+    const who = p ? `${face(p, i === 0 ? 'width:10vh' : 'width:7vh')}<div class="who"><div class="what mono">${whatToDo}</div><div class="n">${esc(p.name)}</div></div>`
+      : `<div class="who"><div class="what mono">${whatToDo}</div><div class="n nobody">nobody</div></div>`;
+    return `<div class="step ${i === 0 ? 'on-stage' : ''}"><div class="step-n display">${i + 1}</div>${who}</div>`;
+  }).join('');
+  const afterThose = view.line.slice(3).map(player);
+  const line = `<div class="line">
+    <h2 class="mono">The queue</h2>
+    ${view.line.length ? steps : `<div class="empty" style="flex:none;padding:3vh;font-size:2.4vh">Nobody left to unwrap</div>`}
+    ${afterThose.length ? `<h2 class="mono" style="margin-top:1vh">Then</h2>` : ''}
+    <div class="queue">${afterThose.slice(0, 9).map((p, i) => `<div class="q">${face(p, 'width:4.6vh')}<span>${esc(p.name)}</span><span class="num">${i + 4}</span></div>`).join('')}</div>
+  </div>`;
+  const cards = view.gifts.map(g => {
+    const holder = player(g.holder);
+    return `<div class="gift"><img src="${photo(esc(g.photo))}" alt=""><div class="tagn display">${g.number}</div>
+      <div class="holder">${face(holder, 'width:5.4vh')}<span>${esc(holder?.name ?? '')}</span></div></div>`;
+  }).join('');
+  const wall = `<div class="wall"><h2 class="mono">Gifts on the table</h2>
+    ${view.gifts.length ? `<div class="gifts" style="--cols:${columnsFor(view.gifts.length)}">${cards}</div>` : '<div class="empty">No gift unwrapped yet</div>'}
+    ${lastSteal()}</div>`;
+  return `<div class="play">${line}${wall}</div>`;
+}
+
+function lastSteal(){
+  const last = view.last_steal;
+  if (!last) return '';
+  return `<div class="ticker">Last steal: <b>${esc(nameOf(last.stealer))}</b> ${last.stealer_won
+    ? `took gift ${last.gift} from <b>${esc(nameOf(last.owner))}</b>` : `failed to take gift ${last.gift} from <b>${esc(nameOf(last.owner))}</b>`}</div>`;
+}
+
+function finale(){
+  const cards = view.players.filter(p => p.gift !== null).sort((a, b) => a.gift - b.gift).map(p => {
+    const g = giftN(p.gift);
+    return `<div class="gift"><img src="${photo(esc(g.photo))}" alt=""><div class="tagn display">${g.number}</div>
+      <div class="holder">${face(p, 'width:5.4vh')}<span>${esc(p.name)}</span></div></div>`;
+  }).join('');
+  return `<div class="wall" style="flex:1"><h2 class="mono">Who goes home with what</h2>
+    <div class="final" style="--cols:${columnsFor(view.gifts.length)}">${cards}</div></div>`;
+}
+
+/* ---- a steal is running ---- */
+function duel(){
+  const s = view.steal, d = s.duel, g = giftN(s.gift);
+  const finished = duelIsShownAsFinished(d);
+  const side = (id, role) => {
+    const classes = ['side', role];
+    if (finished) classes.push(d.winner === id ? 'won' : 'out');
+    return `<div class="${classes.join(' ')}">${face(player(id), 'width:16vh')}<div class="who">
+      <div class="role mono">${role === 'stealer' ? 'Challenger' : 'Defender'}</div>
+      <div class="nm">${esc(nameOf(id))}</div><div class="mark">${mark(s, d, id)}</div></div></div>`;
+  };
+  return `<div class="duel">
+    <div class="versus">${side(s.stealer, 'stealer')}
+      <div class="prize"><img src="${photo(esc(g?.photo))}" alt=""><div class="display">Gift ${s.gift}</div></div>
+      ${side(s.owner, 'owner')}</div>
+    <div class="board">${board(s, d)}</div></div>`;
+}
+
+const ROUND_DUELS = {
+  maths: ['Maths duel', 'Say it out loud · first right answer takes the round'],
+  trivia: ['Trivia duel', 'Say it out loud · first right answer takes the round'],
+  guesstimate: ['Guesstimate', 'Say your guess out loud · closest takes the round · a tie goes to the defender'],
+  fifty_fifty: ['50/50', 'The host says who takes the round']
+};
+
+/* the line under each duelist's name: the rounds won */
+function mark(s, d, id){
+  if (!d) return id === s.owner && !s.category_chosen ? 'picks the duel' : '';
+  if (d.kind === 'stage') return '';
+  const pointStillBeingCountedUp = countUpIsRunning(d) && d.round.winner === id ? 1 : 0;
+  const won = (d.score[id] || 0) - pointStillBeingCountedUp;
+  return `<span class="pips">${[0, 1].map(i => `<span class="pip ${i < won ? 'on' : ''}"></span>`).join('')}</span>`;
+}
+
+function answerOf(r){
+  const hasAnAnswer = r.answer !== null && r.answer !== undefined;
+  if (!hasAnAnswer) return '';
+  return r.unit ? `${fmt(r.answer)} ${esc(r.unit)}` : esc(r.answer);
+}
+
+/* the answers of the rounds already played stay at the bottom of the board until the duel is over */
+function earlierRounds(d){
+  if (!d || !d.closed_rounds) return '';
+  const theDecidingRound = duelIsShownAsFinished(d) && d.round ? [d.round] : [];   // the result has taken its place on the board
+  const played = [...d.closed_rounds, ...theDecidingRound];
+  if (!played.length) return '';
+  const whoTookIt = r => r.winner ? esc(nameOf(r.winner)) : 'nobody';
+  return `<div class="past">${played.map(r =>
+    `<div>Round ${r.number}: ${esc(r.question)} <b class="is">${answerOf(r)}</b> · taken by <b>${whoTookIt(r)}</b></div>`).join('')}</div>`;
+}
+
+function board(s, d){
+  return question(s, d) + earlierRounds(d);
+}
+
+function question(s, d){
+  if (!d && !s.category_chosen) return `<div class="kind mono">Defender's choice</div>
+    <div class="headline display">${esc(nameOf(s.owner))} picks the duel</div>
+    <div class="text"><b>Maths · Trivia · Guesstimate · 50/50 · Stage</b></div>
+    <div class="text">Both players to the stage. Tell the host your pick.</div>`;
+  if (!d) return `<div class="kind mono">Duel coming</div><div class="headline display">Get ready</div>
+    <div class="text">Both players on stage. The host starts the duel.</div>`;
+  if (duelIsShownAsFinished(d)) {
+    const stealerWon = d.winner === s.stealer;
+    return `<div class="kind mono">${stealerWon ? 'Steal successful' : 'Steal defended'}</div>
+      <div class="headline display gold">${esc(nameOf(d.winner))} wins</div>
+      <div class="text">${stealerWon ? `Gift ${s.gift} changes hands.` : `<b>${esc(nameOf(s.owner))}</b> keeps gift ${s.gift}.`}</div>`;
+  }
+  if (d.kind !== 'stage') {
+    const [title, how] = ROUND_DUELS[d.kind === 'quiz' ? d.subject : d.kind];
+    const r = d.round;
+    if (!r) return `<div class="kind mono">${title} · best of 3</div><div class="headline display">First question coming…</div>`;
+    const head = `<div class="kind mono">${title} · round ${r.number} of 3</div><div class="question">${esc(r.question)}</div>`;
+    if (r.is_open) return head + `<div class="text">${r.unit ? `Answer in <b>${esc(r.unit)}</b> · ` : ''}${how}</div>`;
+    if (r.guesses) return head + countUp(s, r);
+    const answer = answerOf(r) ? `<div class="kind mono">The answer</div><div class="votes is">${answerOf(r)}</div>` : '';
+    const whoTookIt = r.winner ? `<b>${esc(nameOf(r.winner))}</b> takes round ${r.number}.` : `Nobody takes round ${r.number}.`;
+    return head + answer + `<div class="text">${whoTookIt}</div>`;
+  }
+  return `<div class="kind mono">Stage duel</div><div class="headline display gold">${esc(d.task.title)}</div><div class="text"><b>${esc(d.task.text)}</b></div>
+    <div class="text">Both perform. Then raise your hand for the one who was best.</div>`;
+}
+
+/* ---------------- guesstimate count-up ----------------
+   The host has typed in both guesses. The counter climbs from zero to the answer and passes the guesses on the way.
+   The round's point and the duel's result stay off the screen until it is over. Everything is derived from the
+   server's clock, so a reload in the middle picks the count-up up where it is. */
+const countedRound = d => d && d.round && d.round.count_up ? d.round : null;
+const countUpIsRunning = d => countedRound(d) !== null && serverNow() < d.round.count_up.ends_at;
+const duelIsShownAsFinished = d => Boolean(d) && d.status === 'finished' && !countUpIsRunning(d);
+
+const LEAD_IN_SECONDS = 1.2;        // the guesses are on the track before the counter moves
+const STEADY_UNTIL = .8, STEADY_REACHES = .88;   // steady climb first, then it slows into the answer
+
+function shareOfAnswerCounted(r, now){
+  const {starts_at, stops_at} = r.count_up;
+  const firstMove = starts_at + LEAD_IN_SECONDS;
+  const time = Math.min(1, Math.max(0, (now - firstMove) / (stops_at - firstMove)));
+  if (time <= STEADY_UNTIL) return time / STEADY_UNTIL * STEADY_REACHES;
+  const slowing = (time - STEADY_UNTIL) / (1 - STEADY_UNTIL);
+  return STEADY_REACHES + (1 - STEADY_REACHES) * (1 - (1 - slowing) ** 2);
+}
+
+/* the track runs from zero to a bit past the largest number; a guess far beyond the answer is pinned to the end */
+function trackEnd(r){
+  const farthestShownToScale = r.answer * 3;
+  const largest = Math.max(r.answer, ...Object.values(r.guesses).map(guess => Math.min(guess, farthestShownToScale)));
+  return Math.max(largest * 1.08, 1);
+}
+const placeOnTrack = (r, value) => Math.min(100, value / trackEnd(r) * 100);
+const offBy = (r, id) => Math.abs(r.guesses[id] - r.answer);
+const asCounted = (r, value) => Number.isInteger(r.answer) ? fmt(Math.round(value)) : fmt(Math.round(value * 10) / 10);
+
+function countUp(s, r){
+  const flag = (id, role) => `<div class="flag ${role}" data-flag="${id}" style="left:${placeOnTrack(r, r.guesses[id])}%">
+    ${face(player(id))}<div><div class="mono">${esc(nameOf(id))} guessed</div><div class="guess">${fmt(r.guesses[id])}</div></div></div>`;
+  return `<div class="countup" id="countup">
+    <div class="number"><span id="counted">0</span><small>${esc(r.unit || '')}</small></div>
+    <div class="track"><div class="fill" id="counted-fill"></div><span class="zero mono">0</span>
+      ${flag(s.stealer, 'stealer')}${flag(s.owner, 'owner')}</div>
+    <div class="text outcome" id="counted-outcome"></div></div>`;
+}
+
+/* puts the count-up where the clock says it is; called for every frame and after every re-render */
+function paintCountUp(){
+  const board = document.getElementById('countup');
+  const r = view && view.steal ? countedRound(view.steal.duel) : null;
+  if (!board || !r) return;
+  const now = serverNow();
+  const counterHasStopped = now >= r.count_up.stops_at;
+  const value = counterHasStopped ? r.answer : r.answer * shareOfAnswerCounted(r, now);
+  document.getElementById('counted').textContent = asCounted(r, value);
+  document.getElementById('counted-fill').style.width = placeOnTrack(r, value) + '%';
+  board.classList.toggle('stopped', counterHasStopped);
+  board.querySelectorAll('[data-flag]').forEach(flag => {
+    const id = flag.dataset.flag;
+    const counterHasPassedIt = value >= r.guesses[id];
+    flag.classList.toggle('passed', counterHasPassedIt && !counterHasStopped);
+    flag.classList.toggle('closest', counterHasStopped && r.winner === id);
+    flag.classList.toggle('beaten', counterHasStopped && r.winner !== id && !r.guesses_were_equally_close);
+  });
+  const outcome = !counterHasStopped ? ''
+    : r.guesses_were_equally_close ? `Equally close, off by <b>${fmt(offBy(r, r.winner))}</b>. A tie goes to the defender: <b>${esc(nameOf(r.winner))}</b> takes round ${r.number}.`
+    : `<b>${esc(nameOf(r.winner))}</b> was closest, off by <b>${fmt(offBy(r, r.winner))}</b>, and takes round ${r.number}.`;
+  const shown = document.getElementById('counted-outcome');
+  if (shown.dataset.is !== outcome) { shown.dataset.is = outcome; shown.innerHTML = outcome; }
+}
+
+/* the moments of a count-up, each played once: the counter passes a guess, it stops, the result comes up */
+let countUpCues = {key: null};
+function runCountUp(){
+  requestAnimationFrame(runCountUp);
+  const s = view && view.steal, r = s ? countedRound(s.duel) : null;
+  if (!r) return;
+  const now = serverNow(), key = s.id + ':' + r.number;
+  const guessesPassed = Object.values(r.guesses).filter(guess => r.answer * shareOfAnswerCounted(r, now) >= guess).length;
+  const stopped = now >= r.count_up.stops_at, over = now >= r.count_up.ends_at;
+  const isNew = countUpCues.key !== key;
+  if (isNew) {
+    countUpCues = {key, guessesPassed, stopped, over};   // what is already behind us is never played late
+    const counterIsAboutToMove = now < r.count_up.starts_at + LEAD_IN_SECONDS;
+    if (counterIsAboutToMove) Challenger.fx.riser(LEAD_IN_SECONDS, r.count_up.stops_at - r.count_up.starts_at - LEAD_IN_SECONDS);
+  }
+  if (over && !countUpCues.over) {
+    if (s.duel.status === 'finished') { Challenger.fx.impact(0, 1.1); Challenger.fx.sting(.05, 130); }
+    countUpCues.over = true;
+    return render();   // the point and the duel's result may show now
+  }
+  if (over) return;
+  if (!stopped && guessesPassed > countUpCues.guessesPassed) Challenger.fx.glass(0);
+  if (stopped && !countUpCues.stopped) Challenger.fx.impact(0, 1);
+  countUpCues.guessesPassed = guessesPassed;
+  countUpCues.stopped = stopped;
+  paintCountUp();
+}
+
+/* ---------------- takeover and sound cues ---------------- */
+function reactTo(now, before){
+  const s = now.steal;
+  if (!s) { if (Challenger.isPlaying()) Challenger.stop(); return; }   // cancelled mid-takeover
+  const takeoverIsStillDue = s.id !== takeoverPlayedFor && serverNow() < s.takeover_ends_at;
+  if (takeoverIsStillDue) {
+    const g = giftN(s.gift);
+    Challenger.play(s.animation, {
+      stealer: nameOf(s.stealer), victim: nameOf(s.owner), gift: 'Gift ' + s.gift,
+      stealerPhoto: photo(player(s.stealer)?.selfie), victimPhoto: photo(player(s.owner)?.selfie), giftPhoto: photo(g?.photo)
+    });
+  }
+  takeoverPlayedFor = s.id;   // also when it was missed (page opened late): never play it stale
+
+  const was = before && before.steal && before.steal.id === s.id ? before.steal.duel : null, is = s.duel;
+  if (!is) return;
+  if (countUpIsRunning(is)) return;   // the count-up plays its own cues, and the result's cue when it is over
+  const duelJustStarted = !was;
+  const duelJustFinished = is.status === 'finished' && (!was || was.status !== 'finished');
+  const roundJustClosed = is.round && !is.round.is_open && was && was.round && was.round.is_open;
+  if (duelJustFinished) { Challenger.fx.impact(0, 1.1); Challenger.fx.sting(.05, 130); }
+  else if (duelJustStarted) Challenger.fx.whoosh(0, .5);
+  else if (roundJustClosed) Challenger.fx.impact(0, .8);
+}
+
+/* ---------------- connection ---------------- */
+let stream = null, lastHeard = 0;
+function connect(){
+  if (stream) stream.close();
+  stream = new EventSource('/events');
+  lastHeard = Date.now();
+  stream.addEventListener('ping', e => {
+    lastHeard = Date.now();
+    const latestVersion = JSON.parse(e.data).version;
+    const isBehind = () => !view || view.version !== latestVersion;
+    if (isBehind()) setTimeout(() => { if (isBehind()) connect(); }, 1500);   // missed a change: fetch the game again
+  });
+  stream.addEventListener('state', e => {
+    lastHeard = Date.now();
+    previous = view;
+    view = JSON.parse(e.data);
+    clockOffset = view.now - Date.now() / 1000;
+    reactTo(view, previous);
+    render();
+  });
+}
+fetch('/api/info').then(r => r.json()).then(info => { if (info.play_url) playUrl = info.play_url; render(); }).catch(() => {});
+
+const unlock = document.getElementById('unlock');
+unlock.addEventListener('click', () => { Challenger.unlock(); unlock.classList.add('gone'); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'f' || e.key === 'F') {
+    const toggled = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    toggled && toggled.catch && toggled.catch(() => {});
+  }
+});
+/* the server pings every 5 seconds; a stream that stays silent is dead (restart, sleep) and is replaced */
+setInterval(() => { if (Date.now() - lastHeard > 12000) connect(); }, 3000);
+render();
+connect();
+runCountUp();
+})();
+</script>
+</body>
+</html>
